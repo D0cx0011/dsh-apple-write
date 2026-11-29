@@ -246,6 +246,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 - **闹钟**：`alarm: "15m" | "1h" | "2d" | "0"`（`0` = 到点），也接受 iCalendar 的 `-PT15M`。落库为 `ACTION:DISPLAY` + 相对 `TRIGGER`。不传 = 静默条目。
 - **幂等键**：`skip_existing` 按「标题 + 到期日」判重，不是只看标题——「交周报（本周）」和「交周报（下周）」不互吞，同一条重跑只写一次。
 - **就地 patch**：`reminder_update` 不重建资源，只改点名属性；`VALARM`、`URL`、`RELATED-TO`、`X-APPLE-*` 原样保留。属性操作**按组件深度限定**（`propDepth`），改备注不会打到 VALARM 的 `DESCRIPTION` 上；新属性插在首个嵌套 `BEGIN:` 之前，不会写进 `VALARM` 块之后（RFC 5545 §3.6）；`STATUS:COMPLETED` 时补 `COMPLETED:` 时间戳。
+- **排序槽位**：新建条目会自动带上 `X-APPLE-SORT-ORDER`（取当前最大值 + 1）。这不是装饰——Apple 提醒事项把列表的手动顺序存在这个属性里，**缺了它的条目即使服务端能读到，手机上的 App 也可能一条都不显示**（2026-11-30 真实事故，见 CHANGELOG 0.3.3）。
 - **并发**：更新/删除带 `If-Match`（etag）。服务端没给 etag 时返回值带 `conditional: false`，明示本次写没有并发保护。
 - **重试**：只对传输层失败（`/network error|timed out/`）退避重试 2 次（250/700 ms）。**401/403/404 绝不重试**——服务器已经回答了，重试只会把"密码错"变成"账号被锁"。`reminder_lists` / `apple_targets` 的列表活跃度探测是串行的，避免突发请求触发 iCloud 直接断连。
 - **折行**：写入时长行按 75 octet 折（RFC 5545），读侧先 `unfold()` 再取值，UTF-8 多字节不会被切断。

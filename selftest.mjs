@@ -336,6 +336,14 @@ assert.match(ics, /DUE:20261112T010000Z/, 'due converted to UTC');
 assert.match(ics, /PRIORITY:1/);
 assert.match(ics, /STATUS:NEEDS-ACTION/);
 assert.match(ics, /BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:交房租\r\nTRIGGER:-PT15M\r\nEND:VALARM/);
+// a new reminder must take a slot in the list's manual order: Apple Reminders keeps
+// that order in X-APPLE-SORT-ORDER, and an item without one can stay invisible on the
+// phone even though the server serves it (observed on a live account).
+assert.match(ics, /X-APPLE-SORT-ORDER:1\r\n/, 'new item is appended to the manual order');
+assert.ok(
+  ics.indexOf('X-APPLE-SORT-ORDER') < ics.indexOf('BEGIN:VALARM'),
+  'sort order is emitted before the alarm sub-component',
+);
 assert.ok(!/\n/.test(ics.replace(/\r\n/g, '')), 'no bare LF inside the object');
 assert.ok(ics.endsWith('END:VCALENDAR\r\n'));
 
