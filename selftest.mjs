@@ -52,6 +52,17 @@ const CHILDREN = {
       folded: true,
       alarm: true,
     },
+    // Completed on a device: STATUS says so, PERCENT-COMPLETE says 100, and
+    // COMPLETED carries the instant it was ticked — the three fields behind the
+    // "已完成" label the app shows.
+    {
+      href: '/123456/calendars/home/eeee.ics',
+      mtime: 'Sat, 01 Nov 2025 09:00:00 GMT',
+      uid: 'eeee',
+      summary: '已完成样例',
+      done: true,
+      completed: '20261122T224800Z',
+    },
   ],
   work: [
     {
@@ -94,8 +105,11 @@ function icsFor(item) {
     'BEGIN:VTODO',
     `UID:${item.uid}`,
     item.folded ? foldAt(`SUMMARY:${item.summary}`) : `SUMMARY:${item.summary}`,
-    'STATUS:NEEDS-ACTION',
+    item.done ? 'STATUS:COMPLETED' : 'STATUS:NEEDS-ACTION',
   ];
+  if (item.done) {
+    lines.push('PERCENT-COMPLETE:100', `COMPLETED:${item.completed ?? '20260101T000000Z'}`);
+  }
   if (item.due) lines.push(`DUE:${item.due}`);
   // Only Apple's clients stamp LAST-MODIFIED; that asymmetry is what the sync
   // signal in reminder_lists keys off.
@@ -324,7 +338,7 @@ assert.ok(calls[0].headers.Authorization.startsWith('Basic '), 'sends HTTP Basic
 // 1b. activity stats: the only signal that tells a live reminder list from a zombie.
 const homeList = out.lists.find((l) => l.name === 'Reminders');
 const workList = out.lists.find((l) => l.name === 'Work');
-assert.equal(homeList.count, 4, 'child count read from a Depth:1 PROPFIND');
+assert.equal(homeList.count, 5, 'child count read from a Depth:1 PROPFIND');
 assert.match(homeList.newest, /2025/, 'live list reports a recent mtime');
 assert.equal(workList.count, 1);
 assert.match(workList.newest, /2023/, 'zombie list reports its stale mtime');
@@ -449,6 +463,26 @@ assert.equal(items.items[0].alarm, true, 'VALARM presence is reported');
 const all = await listItems.execute({}, {});
 assert.equal(all.matched, 4, 'no filter returns every unfinished item');
 assert.equal(all.items.filter((i) => i.alarm).length, 1, 'only the fixture with a VALARM is flagged');
+
+// 3d1. the "已完成" label: status flag plus the instant it was ticked.
+const doneItems = await listItems.execute({ includeCompleted: true, query: '已完成样例' }, {});
+assert.equal(doneItems.matched, 1, 'completed items are reachable with includeCompleted');
+assert.equal(doneItems.items[0].done, true, 'STATUS:COMPLETED becomes done: true');
+assert.equal(
+  doneItems.items[0].completedAt,
+  '2026-11-22T22:48:00Z',
+  'COMPLETED is exposed as an ISO instant rather than the raw iCalendar form',
+);
+assert.match(
+  listItems.output.render({}, doneItems)[0].text,
+  /已完成 \d{2}-\d{2} \d{2}:\d{2}/,
+  'the render shows when it was ticked, in local wall clock',
+);
+assert.equal(
+  (await listItems.execute({ query: '已完成样例' }, {})).matched,
+  0,
+  'completed items stay hidden unless asked for',
+);
 
 // 3d2. timezone rendering: Z is an instant, no-Z is a wall clock
 const zItem = await add.execute({ title: '带 Z 的', due: '2026-11-12T09:00:00+08:00' }, {});
@@ -646,7 +680,7 @@ await assert.rejects(
   () => clientNoDefault.createTodo({ title: 'x' }),
   (err) => {
     assert.match(err.message, /必须显式指定 list/);
-    assert.match(err.message, /4 条，最后活动 2025-11-11/, 'live list shown with count + mtime');
+    assert.match(err.message, /5 条，最后活动 2025-11-11/, 'live list shown with count + mtime');
     assert.match(err.message, /1 条，最后活动 2023-05-02/, 'zombie list shown with count + mtime');
     return true;
   },

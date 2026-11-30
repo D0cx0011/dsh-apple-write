@@ -213,7 +213,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 | `reminder_add` | `title`、`notes`、`due`、`priority`、`alarm`、`list` | CalDAV VTODO |
 | `reminder_add_many` | `items[]`、`skip_existing`、`list` | CalDAV VTODO |
 | `reminder_lists` | — | CalDAV（含活跃度证据 + 推荐项） |
-| `reminder_list_items` | `query`、`dueFrom`、`dueTo`、`includeCompleted`、`limit` | CalDAV |
+| `reminder_list_items` | `query`、`dueFrom`、`dueTo`、`includeCompleted`、`limit`；条目带 `done` 与 `completedAt`（`COMPLETED` 的 ISO 时刻） | CalDAV |
 | `reminder_sort` | `by`（due / title）、`order`、`fillDue`、`dryRun`、`writeOrder`、`includeCompleted` | CalDAV（`fillDue` 写 DUE，`writeOrder` 写排序字段） |
 | `reminder_update` | `uid` \| `title`、`new_*`、`complete`、`clear_*` | CalDAV（就地 patch） |
 | `reminder_remove` | `uid` \| `title` | CalDAV |
@@ -286,7 +286,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 ## 6. 验证
 
 ```bash
-npm test                     # selftest.mjs：假 CalDAV + 假 CardDAV，149 个请求，不联网
+npm test                     # selftest.mjs：假 CalDAV + 假 CardDAV，157 个请求，不联网
 node scripts/privacy-check.mjs   # 待发布文件清单个人信息扫描
 node probe.mjs               # 独立 go/no-go 探测（真实凭据，默认只读）
 node probe.mjs --write       # 加一次真实往返（PUT → GET → DELETE，自动清理）
@@ -294,7 +294,7 @@ node live_probe.mjs          # 对真实 iCloud 用故意错的口令打一发�
 node scripts/acceptance.mjs [--write]   # 对"安装产物"跑验收，默认只读
 ```
 
-`selftest` 覆盖：发现链、VTODO 过滤、三态组件判定、PUT 生成（UTC 换算／全天／折行 ≤75 octet）、闹钟、卡片生成、读侧折行还原、浮动时间回显、就地 patch（组件作用域／属性位置／`COMPLETED` 戳）、批量幂等键、同名歧义拒绝、`writeOrder` 槽位区块分配、`probeSync` 设备静默判定、401/403/507／无 VTODO／未公布组件集、`.icloud.com.cn` 区域回退、瞬时断连重试（且 401 不重试）、信号中止，以及**每个工具的输出 schema + render**。
+`selftest` 覆盖：发现链、VTODO 过滤、三态组件判定、PUT 生成（UTC 换算／全天／折行 ≤75 octet）、闹钟、卡片生成、读侧折行还原、浮动时间回显、已完成条目的 `completedAt`、就地 patch（组件作用域／属性位置／`COMPLETED` 戳）、批量幂等键、同名歧义拒绝、`writeOrder` 槽位区块分配、`probeSync` 设备静默与配额判定、401/403/507／无 VTODO／未公布组件集、`.icloud.com.cn` 区域回退、瞬时断连重试（且 401 不重试）、信号中止，以及**每个工具的输出 schema + render**。
 
 `acceptance.mjs` 默认指向**已安装的** `~/.dsh/profiles/probe/node_modules/dsh-apple-write/lib/index.js`（`--lib` 可覆盖），验的是分发出去的那份代码，不是开发目录。
 

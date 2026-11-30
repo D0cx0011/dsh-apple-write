@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.6 — 2026-11-30
+
+读得到「已完成」这个标签，也读得到它是什么时候被勾的。
+
+### 新增
+
+- `reminder_list_items` 的条目多一个 **`completedAt`**：`COMPLETED` 属性的 ISO 时刻（`2026-11-30T10:02:47Z`）。已完成条目在渲染里显示成本地时间 `已完成 11-30 18:02`。
+  三项一起构成 App 上那个「已完成」标签：`STATUS:COMPLETED` → `done`，`PERCENT-COMPLETE:100` → 100%，`COMPLETED:<时刻>` → `completedAt`。只有 Apple 客户端会写 `COMPLETED`，第三方写入不会伪造它。
+- `listTodos` 多返回 `completed` 原始戳。
+
+### 修正
+
+- `reminder_sort` 上方那段注释还在说「iCloud 不存排序属性、X-APPLE-SORT-ORDER 是否被 App 采纳未知」——0.3.2 就已经证伪了，注释没跟着改，现在改成如实描述（存得住，但只有在 App 把排序方式设成「手动」时才被采纳）。
+
+### 测试
+
+- 新增已完成夹具：断言 `done`、`completedAt` 的 ISO 形态、渲染里的「已完成 MM-DD HH:mm」，以及**不传 `includeCompleted` 时已完成条目默认不出现**。157 个请求。
+
+
 ## 0.3.5 — 2026-11-30
 
 结案：不是写入格式，是 **iCloud 空间满了以后设备同步静默停摆**。
