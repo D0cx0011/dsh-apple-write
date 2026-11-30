@@ -103,7 +103,9 @@ iPhone 上：`设置` → 最上面你的名字 → `iCloud` → `高级数据�
 ## 常见问题
 
 **写进去了，iPhone 上没看到**
-八成是写进了空壳列表（见上一条），或者你的账号已经整体搬到新接口了（前提 1 不满足）。让助手调 `reminder_lists` 看活跃度，挑那个最近有动静的列表名填进 `reminderList`。
+先分清是哪一头的问题。让助手调 `reminder_lists` 并且顺便查同步状态，它会报每个列表的「设备末次写入」：
+- 那个时间停在好几天前 → **不是写错了，是手机这头同步卡住了**。服务端一条不少，手机不再刷新。去 设置 → 你的 Apple 账户 → iCloud → 提醒事项，把开关关掉再打开（或者直接重启手机），等它重新同步一遍，攒着的条目会一次性全出来。
+- 时间很新、条目还是不见 → 八成写进了空壳列表（见上一条），把最近有动静的那个列表名填进 `reminderList`。
 
 **报错说认证失败 / 口令被拒绝**
 - 用的是 Apple ID 真实密码，不是 App 专用密码 → 去 appleid.apple.com 生成一个
@@ -232,8 +234,11 @@ dsh --profile desktop --dump-config | Select-String apple-write
 可选把「写在标题里的日期」搬进真正的 `DUE` 字段（`fillDue`，默认 dry-run）。
 
 `writeOrder: true` 时，它还会把顺序写进每条提醒的 **`X-APPLE-SORT-ORDER`** —— 这就是 Apple
-提醒事项保存「手动顺序」的地方（在一份 234 条的活列表上实测：204 条带这个属性，整数 5…200，
-步长 1）。写完之后，**手机上的显示顺序取决于提醒事项 App 的「排序方式」是否设成「手动」**：
+提醒事项保存「手动顺序」的地方（在一份 241 条的活列表上实测：205 条带这个属性，整数 5…204，
+步长 1）。槽位不是从 1 开始，而是**从全列表当前最大值 + 1 起分配一段连续区块**：已完成的那批
+条目正占着 1…n，从 1 重排会造出重复槽位。返回值里的 `orderRange` 就是这次占用的区间。
+
+写完之后，**手机上的显示顺序取决于提醒事项 App 的「排序方式」是否设成「手动」**：
 设成「到期日/创建日期/优先级」时，App 按它自己的规则排，会盖掉写进去的顺序。
 
 所以这个工具能做两件事：把数据理成可排序的，以及把「谁在前谁在后」写进服务端；
@@ -246,7 +251,9 @@ dsh --profile desktop --dump-config | Select-String apple-write
 - **闹钟**：`alarm: "15m" | "1h" | "2d" | "0"`（`0` = 到点），也接受 iCalendar 的 `-PT15M`。落库为 `ACTION:DISPLAY` + 相对 `TRIGGER`。不传 = 静默条目。
 - **幂等键**：`skip_existing` 按「标题 + 到期日」判重，不是只看标题——「交周报（本周）」和「交周报（下周）」不互吞，同一条重跑只写一次。
 - **就地 patch**：`reminder_update` 不重建资源，只改点名属性；`VALARM`、`URL`、`RELATED-TO`、`X-APPLE-*` 原样保留。属性操作**按组件深度限定**（`propDepth`），改备注不会打到 VALARM 的 `DESCRIPTION` 上；新属性插在首个嵌套 `BEGIN:` 之前，不会写进 `VALARM` 块之后（RFC 5545 §3.6）；`STATUS:COMPLETED` 时补 `COMPLETED:` 时间戳。
-- **排序槽位**：新建条目会自动带上 `X-APPLE-SORT-ORDER`（取当前最大值 + 1）。这不是装饰——Apple 提醒事项把列表的手动顺序存在这个属性里，**缺了它的条目即使服务端能读到，手机上的 App 也可能一条都不显示**（2026-11-30 真实事故，见 CHANGELOG 0.3.3）。
+- **排序槽位**：新建条目会自动带上 `X-APPLE-SORT-ORDER`（取全列表最大值 + 1）。它只决定**手动顺序**，
+  **不决定可见性**——一份 241 条的实测里，20 条 Apple 条目没有这个属性照样显示。反过来说，
+  「服务端读得到、手机上不显示」不是写入格式的问题，先去看设备同步（见 §5 第一条）。
 - **并发**：更新/删除带 `If-Match`（etag）。服务端没给 etag 时返回值带 `conditional: false`，明示本次写没有并发保护。
 - **重试**：只对传输层失败（`/network error|timed out/`）退避重试 2 次（250/700 ms）。**401/403/404 绝不重试**——服务器已经回答了，重试只会把"密码错"变成"账号被锁"。`reminder_lists` / `apple_targets` 的列表活跃度探测是串行的，避免突发请求触发 iCloud 直接断连。
 - **折行**：写入时长行按 75 octet 折（RFC 5545），读侧先 `unfold()` 再取值，UTF-8 多字节不会被切断。
@@ -264,6 +271,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 
 | 现象 | 真实原因 | 处置 |
 |---|---|---|
+| 服务端读得到、手机上一条不显示 | 设备侧同步停摆（最常见），**不是**写入格式 | `reminder_lists` 加 `probeSync`：`phoneLastWrite` 停在几天前就是它——只有 Apple 客户端写 `LAST-MODIFIED`，我们自己的写不会让它前进。处置：手机 设置 → Apple 账户 → iCloud → 提醒事项 关掉再打开，或重启手机，逼它全量重同步 |
 | 401 | 无可用凭据被接受 | 确认是 App 专用密码而非账号密码；确认 ADP 已关 |
 | 403 | 凭据被拒 | 同上；检查口令是否被吊销 |
 | 跨域重定向后 401 | 分片主机不认区域主机 | 已内置 `.icloud.com.cn` 区域回退；报告里带原 URL 与最终 URL |
@@ -277,7 +285,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 ## 6. 验证
 
 ```bash
-npm test                     # selftest.mjs：假 CalDAV + 假 CardDAV，93 个请求，不联网
+npm test                     # selftest.mjs：假 CalDAV + 假 CardDAV，148 个请求，不联网
 node scripts/privacy-check.mjs   # 待发布文件清单个人信息扫描
 node probe.mjs               # 独立 go/no-go 探测（真实凭据，默认只读）
 node probe.mjs --write       # 加一次真实往返（PUT → GET → DELETE，自动清理）
@@ -285,7 +293,7 @@ node live_probe.mjs          # 对真实 iCloud 用故意错的口令打一发�
 node scripts/acceptance.mjs [--write]   # 对"安装产物"跑验收，默认只读
 ```
 
-`selftest` 覆盖：发现链、VTODO 过滤、三态组件判定、PUT 生成（UTC 换算／全天／折行 ≤75 octet）、闹钟、卡片生成、读侧折行还原、浮动时间回显、就地 patch（组件作用域／属性位置／`COMPLETED` 戳）、批量幂等键、同名歧义拒绝、401/403/507／无 VTODO／未公布组件集、`.icloud.com.cn` 区域回退、瞬时断连重试（且 401 不重试）、信号中止，以及**每个工具的输出 schema + render**。
+`selftest` 覆盖：发现链、VTODO 过滤、三态组件判定、PUT 生成（UTC 换算／全天／折行 ≤75 octet）、闹钟、卡片生成、读侧折行还原、浮动时间回显、就地 patch（组件作用域／属性位置／`COMPLETED` 戳）、批量幂等键、同名歧义拒绝、`writeOrder` 槽位区块分配、`probeSync` 设备静默判定、401/403/507／无 VTODO／未公布组件集、`.icloud.com.cn` 区域回退、瞬时断连重试（且 401 不重试）、信号中止，以及**每个工具的输出 schema + render**。
 
 `acceptance.mjs` 默认指向**已安装的** `~/.dsh/profiles/probe/node_modules/dsh-apple-write/lib/index.js`（`--lib` 可覆盖），验的是分发出去的那份代码，不是开发目录。
 

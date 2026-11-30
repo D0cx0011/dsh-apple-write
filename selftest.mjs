@@ -65,7 +65,7 @@ const CHILDREN = {
     { href: '/123456/calendars/sorted/sa.ics', mtime: 'Mon, 10 Nov 2025 09:00:00 GMT', uid: 'sa', summary: '无日期的一条' },
     { href: '/123456/calendars/sorted/sb.ics', mtime: 'Mon, 10 Nov 2025 09:00:00 GMT', uid: 'sb', summary: '2026-01-05 有明确日期的', due: '20260105' },
     { href: '/123456/calendars/sorted/sc.ics', mtime: 'Mon, 10 Nov 2025 09:00:00 GMT', uid: 'sc', summary: '后面的一条', due: '20260110T100000' },
-    { href: '/123456/calendars/sorted/sd.ics', mtime: 'Mon, 10 Nov 2025 09:00:00 GMT', uid: 'sd', summary: 'UTC 的一条', due: '20260103T010000Z' },
+    { href: '/123456/calendars/sorted/sd.ics', mtime: 'Mon, 10 Nov 2025 09:00:00 GMT', uid: 'sd', summary: 'UTC 的一条', due: '20260103T010000Z', sort: '40', lastModified: '20260101T000000Z' },
     { href: '/123456/calendars/sorted/se.ics', mtime: 'Mon, 10 Nov 2025 09:00:00 GMT', uid: 'se', summary: '11.23 标题里带日期的' },
   ],
   personal: [],
@@ -90,12 +90,17 @@ function foldAt(line, width = 46) {
 function icsFor(item) {
   const lines = [
     'BEGIN:VCALENDAR',
+    `PRODID:${item.prodid ?? '-//Apple Inc.//iOS 17.0//EN'}`,
     'BEGIN:VTODO',
     `UID:${item.uid}`,
     item.folded ? foldAt(`SUMMARY:${item.summary}`) : `SUMMARY:${item.summary}`,
     'STATUS:NEEDS-ACTION',
   ];
   if (item.due) lines.push(`DUE:${item.due}`);
+  // Only Apple's clients stamp LAST-MODIFIED; that asymmetry is what the sync
+  // signal in reminder_lists keys off.
+  if (item.lastModified) lines.push(`LAST-MODIFIED:${item.lastModified}`);
+  if (item.sort !== undefined) lines.push(`X-APPLE-SORT-ORDER:${item.sort}`);
   if (item.alarm) {
     lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:提醒', 'TRIGGER:-PT15M', 'END:VALARM');
   }
@@ -314,6 +319,21 @@ assert.match(homeList.newest, /2025/, 'live list reports a recent mtime');
 assert.equal(workList.count, 1);
 assert.match(workList.newest, /2023/, 'zombie list reports its stale mtime');
 assert.equal(out.lists.find((l) => l.name === 'Personal').count, null, 'event-only calendar is not measured');
+assert.equal(
+  out.lists.find((l) => l.name === 'Sorted').phoneLastWrite,
+  undefined,
+  'no sync probe unless asked: the extra REPORT per list is opt-in',
+);
+
+// 1c. probeSync: "did a device read this list lately" is a different question from
+// "was anything written lately" — our own writes answer the second one.
+const probed = await lists.execute({ probeSync: true }, {});
+const sortedProbe = probed.lists.find((l) => l.name === 'Sorted');
+assert.equal(sortedProbe.phoneLastWrite, '20260101T000000Z', 'newest Apple-stamped LAST-MODIFIED');
+assert.ok(sortedProbe.phoneSilentDays >= 2, 'silence is reported as a number of days');
+const probedText = lists.output.render({}, probed)[0].text;
+assert.match(probedText, /设备末次写入 2026-01-01 00:00/, 'renders the last device write in wall-clock form');
+assert.match(probedText, /⚠ 这些列表/, 'a silent list is called out rather than reported as healthy');
 
 // 2. create a reminder with a due date-time and an alarm
 const created = await add.execute(
@@ -336,9 +356,9 @@ assert.match(ics, /DUE:20261112T010000Z/, 'due converted to UTC');
 assert.match(ics, /PRIORITY:1/);
 assert.match(ics, /STATUS:NEEDS-ACTION/);
 assert.match(ics, /BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:交房租\r\nTRIGGER:-PT15M\r\nEND:VALARM/);
-// a new reminder must take a slot in the list's manual order: Apple Reminders keeps
-// that order in X-APPLE-SORT-ORDER, and an item without one can stay invisible on the
-// phone even though the server serves it (observed on a live account).
+// a new reminder takes a slot in the list's manual order: Apple Reminders keeps
+// that order in X-APPLE-SORT-ORDER and stamps it on everything it writes, so items
+// created here carry one too and look native to the phone.
 assert.match(ics, /X-APPLE-SORT-ORDER:1\r\n/, 'new item is appended to the manual order');
 assert.ok(
   ics.indexOf('X-APPLE-SORT-ORDER') < ics.indexOf('BEGIN:VALARM'),
@@ -473,15 +493,18 @@ assert.match(fillPut.body, /DUE;VALUE=DATE:20261123/, 'writes an all-day DUE');
 assert.match(fillPut.body, /SUMMARY:11\.23 标题里带日期的/, 'does not rewrite the title');
 
 // writeOrder puts the resulting order into X-APPLE-SORT-ORDER, the property the
-// Reminders app keeps a list's manual order in.
+// Reminders app keeps a list's manual order in. Slots are allocated as a fresh
+// block above every number already in the collection (sd already holds 40), never
+// 1..n — the completed items in a real list are the ones sitting on 1..n.
 const beforeOrder = calls.length;
 const withOrder = await sortTool.execute({ list: 'Sorted', writeOrder: true }, {});
 assert.equal(withOrder.ordered, 5, 'writes a sort order for every item it returns');
+assert.deepEqual(withOrder.orderRange, { from: 41, to: 45 }, 'allocates above the highest slot in the list');
 const orderPuts = calls.slice(beforeOrder).filter((c) => c.method === 'PUT' && c.url.includes('/sorted/'));
 assert.equal(orderPuts.length, 5, 'one PUT per item');
-assert.match(orderPuts[0].body, /X-APPLE-SORT-ORDER:1/, 'first item gets order 1');
-assert.match(orderPuts[0].body, /SUMMARY:UTC 的一条/, 'order 1 goes to the earliest deadline');
-assert.match(orderPuts[4].body, /X-APPLE-SORT-ORDER:5/, 'last item gets order 5');
+assert.match(orderPuts[0].body, /X-APPLE-SORT-ORDER:41/, 'first item continues from the existing maximum');
+assert.match(orderPuts[0].body, /SUMMARY:UTC 的一条/, 'slot 41 goes to the earliest deadline');
+assert.match(orderPuts[4].body, /X-APPLE-SORT-ORDER:45/, 'last item takes the last slot of the block');
 assert.equal(
   (orderPuts[0].body.match(/X-APPLE-SORT-ORDER/g) || []).length,
   1,
