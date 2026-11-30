@@ -212,7 +212,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 |---|---|---|
 | `reminder_add` | `title`、`notes`、`due`、`priority`、`alarm`、`list` | CalDAV VTODO |
 | `reminder_add_many` | `items[]`、`skip_existing`、`list` | CalDAV VTODO |
-| `reminder_lists` | — | CalDAV（含活跃度证据 + 推荐项） |
+| `reminder_lists` | — | CalDAV（每个列表报**未完成条数**、设备末次写入、iCloud 剩余空间 + 推荐项） |
 | `reminder_list_items` | `query`、`dueFrom`、`dueTo`、`includeCompleted`、`limit`；条目带 `done` 与 `completedAt`（`COMPLETED` 的 ISO 时刻） | CalDAV |
 | `reminder_sort` | `by`（due / title）、`order`、`fillDue`、`dryRun`、`writeOrder`、`includeCompleted` | CalDAV（`fillDue` 写 DUE，`writeOrder` 写排序字段） |
 | `reminder_update` | `uid` \| `title`、`new_*`、`complete`、`clear_*` | CalDAV（就地 patch） |
@@ -225,6 +225,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 
 约定：
 
+- **报出去的数字都是「未完成」**。iCloud 会把已完成条目全留在集合里，而 App 里默认不显示；一份真实列表有 239 条资源、手机上是 13 行。所以 `reminder_lists` / `reminder_list_items` / `apple_targets` 的计数一律是 `open`，`total` 只是让调用方不必猜，已完成只在显式要的时候出现（`includeCompleted: true`）。
 - 每个工具都有 `output.schema` + `output.render`；`exec.signal` 透传到 `fetch`，取消会中断在途请求。
 - 结构化错误统一 `isError: true`，消息里带 HTTP 状态与下一步动作；`.status` / `.body` 保留在 `error.cause` 上供程序判断。
 - `reminder_remove_many` / `reminder_remove` 的标题匹配是**精确** `SUMMARY` 匹配，多条命中即拒绝并返回候选 uid；绝不模糊删。
@@ -272,7 +273,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 
 | 现象 | 真实原因 | 处置 |
 |---|---|---|
-| 服务端读得到、手机上一条不显示 | ① iCloud 空间耗尽导致设备同步静默停摆（PUT 照常成功，最常见）② 设备与服务器的同步本身卡住 | `reminder_lists` 加 `probeSync`：先看 `quotaAvailableBytes`（<200 MB 就是①，清空间，清完通常一分钟内自己追平）；空间够就看 `phoneLastWrite`（停在几天前就是②：设置 → Apple 账户 → iCloud → 提醒事项 关再开，或重启手机） |
+| 服务端读得到、手机上一条不显示 | ① iCloud 空间耗尽导致设备同步静默停摆（PUT 照常成功，最常见）② 设备与服务器的同步本身卡住 | `reminder_lists` 一次调用全给你：先看剩余空间（<200 MB 就是①，清空间，清完通常一分钟内自己追平）；空间够就看「设备末次写入」（停在几天前就是②：设置 → Apple 账户 → iCloud → 提醒事项 关再开，或重启手机） |
 | 401 | 无可用凭据被接受 | 确认是 App 专用密码而非账号密码；确认 ADP 已关 |
 | 403 | 凭据被拒 | 同上；检查口令是否被吊销 |
 | 跨域重定向后 401 | 分片主机不认区域主机 | 已内置 `.icloud.com.cn` 区域回退；报告里带原 URL 与最终 URL |
@@ -286,7 +287,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 ## 6. 验证
 
 ```bash
-npm test                     # selftest.mjs：假 CalDAV + 假 CardDAV，157 个请求，不联网
+npm test                     # selftest.mjs：假 CalDAV + 假 CardDAV，148 个请求，不联网
 node scripts/privacy-check.mjs   # 待发布文件清单个人信息扫描
 node probe.mjs               # 独立 go/no-go 探测（真实凭据，默认只读）
 node probe.mjs --write       # 加一次真实往返（PUT → GET → DELETE，自动清理）
@@ -294,7 +295,7 @@ node live_probe.mjs          # 对真实 iCloud 用故意错的口令打一发�
 node scripts/acceptance.mjs [--write]   # 对"安装产物"跑验收，默认只读
 ```
 
-`selftest` 覆盖：发现链、VTODO 过滤、三态组件判定、PUT 生成（UTC 换算／全天／折行 ≤75 octet）、闹钟、卡片生成、读侧折行还原、浮动时间回显、已完成条目的 `completedAt`、就地 patch（组件作用域／属性位置／`COMPLETED` 戳）、批量幂等键、同名歧义拒绝、`writeOrder` 槽位区块分配、`probeSync` 设备静默与配额判定、401/403/507／无 VTODO／未公布组件集、`.icloud.com.cn` 区域回退、瞬时断连重试（且 401 不重试）、信号中止，以及**每个工具的输出 schema + render**。
+`selftest` 覆盖：发现链、VTODO 过滤、三态组件判定、PUT 生成（UTC 换算／全天／折行 ≤75 octet）、闹钟、卡片生成、读侧折行还原、浮动时间回显、已完成条目的 `completedAt`、未完成/已完成计数口径、就地 patch（组件作用域／属性位置／`COMPLETED` 戳）、批量幂等键、同名歧义拒绝、`writeOrder` 槽位区块分配、设备静默与配额判定、401/403/507／无 VTODO／未公布组件集、`.icloud.com.cn` 区域回退、瞬时断连重试（且 401 不重试）、信号中止，以及**每个工具的输出 schema + render**。
 
 `acceptance.mjs` 默认指向**已安装的** `~/.dsh/profiles/probe/node_modules/dsh-apple-write/lib/index.js`（`--lib` 可覆盖），验的是分发出去的那份代码，不是开发目录。
 
@@ -309,7 +310,8 @@ node scripts/acceptance.mjs [--write]   # 对"安装产物"跑验收，默认只
 | 通讯录 | `addressbook-query` 一次取回全量联系人，`UID` / `FN` / `TEL` 正常解析 |
 | 僵尸列表 | 真实存在，且只有活跃度能把它和活列表区分开（两者都声明 VTODO） |
 | 端到端验收 | GitHub 装 → 写（含闹钟）→ 回读命中 → 删除 → 复读归零，PASS |
-| 设备同步停摆 | 真实踩到：iCloud 空间耗尽期间 PUT 全部成功、列表读回正常，手机 8 天一条不显示；清空间后设备在 1 分钟内把积压的条目与本地编辑全部追平。`probeSync` 的 `quotaAvailableBytes` + `phoneLastWrite` 两个数就能判定这一侧 |
+| 设备同步停摆 | 真实踩到：iCloud 空间耗尽期间 PUT 全部成功、列表读回正常，手机 8 天一条不显示；清空间后设备在 1 分钟内把积压的条目与本地编辑全部追平。`reminder_lists` 的剩余空间 + `phoneLastWrite` 两个数就能判定这一侧 |
+| 计数口径 | 同一份列表：服务端 239 条资源，App 里 13 行（226 条已完成被 iOS 隐藏）。对外一律报未完成条数，避免会话把「239」当成待办总量 |
 
 > 本仓库与 npm 包内**不含**任何真实账号信息：没有 Apple ID、没有口令、没有真实列表名／联系人／待办内容。
 

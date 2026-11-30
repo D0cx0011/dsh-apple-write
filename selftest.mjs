@@ -46,6 +46,7 @@ const CHILDREN = {
     {
       href: '/123456/calendars/home/zzzz.ics',
       mtime: 'Tue, 11 Nov 2025 09:00:00 GMT',
+      dtstamp: '20251111T090000Z',
       uid: 'zzzz',
       summary: '一条被服务端折行的长标题，用来确认读回时不会只剩第一段',
       due: '20251113T210000',
@@ -68,6 +69,7 @@ const CHILDREN = {
     {
       href: '/123456/calendars/work/cccc.ics',
       mtime: 'Tue, 02 May 2023 09:00:00 GMT',
+      dtstamp: '20230502T090000Z',
       uid: 'cccc',
       summary: '周报',
     },
@@ -105,6 +107,7 @@ function icsFor(item) {
     'BEGIN:VTODO',
     `UID:${item.uid}`,
     item.folded ? foldAt(`SUMMARY:${item.summary}`) : `SUMMARY:${item.summary}`,
+    `DTSTAMP:${item.dtstamp ?? '20240101T000000Z'}`,
     item.done ? 'STATUS:COMPLETED' : 'STATUS:NEEDS-ACTION',
   ];
   if (item.done) {
@@ -335,33 +338,32 @@ assert.deepEqual(
 );
 assert.ok(calls[0].headers.Authorization.startsWith('Basic '), 'sends HTTP Basic auth');
 
-// 1b. activity stats: the only signal that tells a live reminder list from a zombie.
+// 1b. every list is described the way the app shows it: OPEN first. The raw
+// resource count is the number that made a session think the user had 200+ things
+// to do when the phone was showing a dozen rows.
 const homeList = out.lists.find((l) => l.name === 'Reminders');
 const workList = out.lists.find((l) => l.name === 'Work');
-assert.equal(homeList.count, 5, 'child count read from a Depth:1 PROPFIND');
-assert.match(homeList.newest, /2025/, 'live list reports a recent mtime');
-assert.equal(workList.count, 1);
-assert.match(workList.newest, /2023/, 'zombie list reports its stale mtime');
-assert.equal(out.lists.find((l) => l.name === 'Personal').count, null, 'event-only calendar is not measured');
-assert.equal(
-  out.lists.find((l) => l.name === 'Sorted').phoneLastWrite,
-  undefined,
-  'no sync probe unless asked: the extra REPORT per list is opt-in',
-);
+assert.equal(homeList.open, 4, 'open count is what the app renders');
+assert.equal(homeList.completed, 1, 'completed items are counted separately, never folded into the headline');
+assert.equal(homeList.total, 5, 'total only exists so nothing has to be guessed');
+assert.match(homeList.lastWrite, /^2025/, 'live list reports a recent write');
+assert.equal(workList.open, 1);
+assert.match(workList.lastWrite, /^2023/, 'zombie list reports its stale write');
+assert.equal(out.lists.find((l) => l.name === 'Personal').open, null, 'event-only calendar is not measured');
+const renderedLists = lists.output.render({}, out)[0].text;
+assert.match(renderedLists, /Reminders ★（4 条未完成/, 'the headline is the open count');
+assert.doesNotMatch(renderedLists, /Reminders ★（5/, 'the raw resource count never becomes the headline');
 
-// 1c. probeSync: "did a device read this list lately" is a different question from
-// "was anything written lately" — our own writes answer the second one.
-const probed = await lists.execute({ probeSync: true }, {});
-const sortedProbe = probed.lists.find((l) => l.name === 'Sorted');
+// 1c. device sync + quota: "did a device read this list lately" is a different
+// question from "was anything written lately" — our own writes answer the second.
+const sortedProbe = out.lists.find((l) => l.name === 'Sorted');
 assert.equal(sortedProbe.phoneLastWrite, '20260101T000000Z', 'newest Apple-stamped LAST-MODIFIED');
 assert.ok(sortedProbe.phoneSilentDays >= 2, 'silence is reported as a number of days');
-const probedText = lists.output.render({}, probed)[0].text;
-assert.match(probedText, /设备末次写入 2026-01-01 00:00/, 'renders the last device write in wall-clock form');
-assert.match(probedText, /⚠ 这些列表/, 'a silent list is called out rather than reported as healthy');
-assert.equal(probed.quotaAvailableBytes, 12345678, 'free iCloud space is reported when the server publishes it');
-assert.match(probedText, /iCloud 剩余空间：12 MB/, 'quota rendered in MB when it is small');
-assert.match(probedText, /快满了/, 'a near-full quota is flagged: it stalls device sync without failing writes');
-assert.equal(out.quotaAvailableBytes, undefined, 'no quota request unless probeSync is set');
+assert.match(renderedLists, /设备末次写入 2026-01-01 00:00/, 'renders the last device write in wall-clock form');
+assert.match(renderedLists, /⚠ 这些列表/, 'a silent list is called out rather than reported as healthy');
+assert.equal(out.quotaAvailableBytes, 12345678, 'free iCloud space is reported when the server publishes it');
+assert.match(renderedLists, /iCloud 剩余空间：12 MB/, 'quota rendered in MB when it is small');
+assert.match(renderedLists, /快满了/, 'a near-full quota is flagged: it stalls device sync without failing writes');
 
 // 2. create a reminder with a due date-time and an alarm
 const created = await add.execute(
@@ -680,8 +682,8 @@ await assert.rejects(
   () => clientNoDefault.createTodo({ title: 'x' }),
   (err) => {
     assert.match(err.message, /必须显式指定 list/);
-    assert.match(err.message, /5 条，最后活动 2025-11-11/, 'live list shown with count + mtime');
-    assert.match(err.message, /1 条，最后活动 2023-05-02/, 'zombie list shown with count + mtime');
+    assert.match(err.message, /4 条未完成（另有 1 条已完成、App 里不显示），最后活动 2025-11-11/, 'live list: open count first, completed split out');
+    assert.match(err.message, /1 条未完成，最后活动 2023-05-02/, 'zombie list shown with count + mtime');
     return true;
   },
 );
