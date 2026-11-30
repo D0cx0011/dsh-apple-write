@@ -103,9 +103,10 @@ iPhone 上：`设置` → 最上面你的名字 → `iCloud` → `高级数据�
 ## 常见问题
 
 **写进去了，iPhone 上没看到**
-先分清是哪一头的问题。让助手调 `reminder_lists` 并且顺便查同步状态，它会报每个列表的「设备末次写入」：
-- 那个时间停在好几天前 → **不是写错了，是手机这头同步卡住了**。服务端一条不少，手机不再刷新。去 设置 → 你的 Apple 账户 → iCloud → 提醒事项，把开关关掉再打开（或者直接重启手机），等它重新同步一遍，攒着的条目会一次性全出来。
-- 时间很新、条目还是不见 → 八成写进了空壳列表（见上一条），把最近有动静的那个列表名填进 `reminderList`。
+先分清是哪一头的问题。让助手调 `reminder_lists` 并且顺便查同步状态，它会报每个列表的「设备末次写入」和 iCloud 剩余空间：
+- **iCloud 空间快满了（渲染里会标「快满了」）→ 先把空间清出来**。空间耗尽时 iCloud 不会让写入报错，而是悄悄停掉设备同步；清出空间后手机通常一分钟内就把攒下的条目全补上。
+- 空间够、但「设备末次写入」停在好几天前 → 手机这头同步卡住了（服务端一条不少）。去 设置 → 你的 Apple 账户 → iCloud → 提醒事项，把开关关掉再打开，或者直接重启手机，等它重新同步一遍。
+- 两个都正常、条目还是不见 → 八成写进了空壳列表（见上一条），把最近有动静的那个列表名填进 `reminderList`。
 
 **报错说认证失败 / 口令被拒绝**
 - 用的是 Apple ID 真实密码，不是 App 专用密码 → 去 appleid.apple.com 生成一个
@@ -271,7 +272,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 
 | 现象 | 真实原因 | 处置 |
 |---|---|---|
-| 服务端读得到、手机上一条不显示 | 设备侧同步停摆（最常见），**不是**写入格式 | `reminder_lists` 加 `probeSync`：`phoneLastWrite` 停在几天前就是它——只有 Apple 客户端写 `LAST-MODIFIED`，我们自己的写不会让它前进。处置：手机 设置 → Apple 账户 → iCloud → 提醒事项 关掉再打开，或重启手机，逼它全量重同步 |
+| 服务端读得到、手机上一条不显示 | ① iCloud 空间耗尽导致设备同步静默停摆（PUT 照常成功，最常见）② 设备与服务器的同步本身卡住 | `reminder_lists` 加 `probeSync`：先看 `quotaAvailableBytes`（<200 MB 就是①，清空间，清完通常一分钟内自己追平）；空间够就看 `phoneLastWrite`（停在几天前就是②：设置 → Apple 账户 → iCloud → 提醒事项 关再开，或重启手机） |
 | 401 | 无可用凭据被接受 | 确认是 App 专用密码而非账号密码；确认 ADP 已关 |
 | 403 | 凭据被拒 | 同上；检查口令是否被吊销 |
 | 跨域重定向后 401 | 分片主机不认区域主机 | 已内置 `.icloud.com.cn` 区域回退；报告里带原 URL 与最终 URL |
@@ -285,7 +286,7 @@ dsh --profile desktop --dump-config | Select-String apple-write
 ## 6. 验证
 
 ```bash
-npm test                     # selftest.mjs：假 CalDAV + 假 CardDAV，148 个请求，不联网
+npm test                     # selftest.mjs：假 CalDAV + 假 CardDAV，149 个请求，不联网
 node scripts/privacy-check.mjs   # 待发布文件清单个人信息扫描
 node probe.mjs               # 独立 go/no-go 探测（真实凭据，默认只读）
 node probe.mjs --write       # 加一次真实往返（PUT → GET → DELETE，自动清理）
@@ -308,6 +309,7 @@ node scripts/acceptance.mjs [--write]   # 对"安装产物"跑验收，默认只
 | 通讯录 | `addressbook-query` 一次取回全量联系人，`UID` / `FN` / `TEL` 正常解析 |
 | 僵尸列表 | 真实存在，且只有活跃度能把它和活列表区分开（两者都声明 VTODO） |
 | 端到端验收 | GitHub 装 → 写（含闹钟）→ 回读命中 → 删除 → 复读归零，PASS |
+| 设备同步停摆 | 真实踩到：iCloud 空间耗尽期间 PUT 全部成功、列表读回正常，手机 8 天一条不显示；清空间后设备在 1 分钟内把积压的条目与本地编辑全部追平。`probeSync` 的 `quotaAvailableBytes` + `phoneLastWrite` 两个数就能判定这一侧 |
 
 > 本仓库与 npm 包内**不含**任何真实账号信息：没有 Apple ID、没有口令、没有真实列表名／联系人／待办内容。
 

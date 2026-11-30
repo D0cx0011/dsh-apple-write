@@ -179,6 +179,16 @@ function fakeFetch(url, init = {}) {
       <c:calendar-home-set><d:href>${HOME}</d:href></c:calendar-home-set>
     </d:prop></d:propstat></d:response>`);
   }
+  // iCloud publishes quota on the calendar-home only; the same URL answers the
+  // collection listing, so the discriminator is the requested property.
+  if (init.method === 'PROPFIND' && u === HOME && String(init.body ?? '').includes('quota-available-bytes')) {
+    return xml(
+      207,
+      `<d:response><d:href>${new URL(HOME).pathname}</d:href><d:propstat><d:prop>` +
+        '<d:quota-available-bytes>12345678</d:quota-available-bytes>' +
+        '</d:prop></d:propstat></d:response>',
+    );
+  }
   if (u === HOME) {
     const body = COLLECTIONS.map(
       (c) => `<d:response><d:href>${c.href}</d:href><d:propstat><d:prop>
@@ -334,6 +344,10 @@ assert.ok(sortedProbe.phoneSilentDays >= 2, 'silence is reported as a number of 
 const probedText = lists.output.render({}, probed)[0].text;
 assert.match(probedText, /设备末次写入 2026-01-01 00:00/, 'renders the last device write in wall-clock form');
 assert.match(probedText, /⚠ 这些列表/, 'a silent list is called out rather than reported as healthy');
+assert.equal(probed.quotaAvailableBytes, 12345678, 'free iCloud space is reported when the server publishes it');
+assert.match(probedText, /iCloud 剩余空间：12 MB/, 'quota rendered in MB when it is small');
+assert.match(probedText, /快满了/, 'a near-full quota is flagged: it stalls device sync without failing writes');
+assert.equal(out.quotaAvailableBytes, undefined, 'no quota request unless probeSync is set');
 
 // 2. create a reminder with a due date-time and an alarm
 const created = await add.execute(
